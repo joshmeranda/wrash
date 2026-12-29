@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	prompt "github.com/joshmeranda/go-prompt"
 	"gopkg.in/yaml.v3"
@@ -84,6 +85,7 @@ func (h *history) Add(inputs ...string) {
 	h.entries = append(h.entries, &Entry{
 		Base: h.base,
 	})
+	h.current = len(h.entries) - 1
 }
 
 func (h *history) Clear() {
@@ -93,75 +95,39 @@ func (h *history) Clear() {
 	}
 }
 
-func (h *history) nextOlder(text string) (*Entry, bool) {
-	if len(h.entries) == 1 || h.current == 0 {
-		return nil, false
-	}
-
-	entry := h.entries[h.current]
-	if entry.Cmd != text {
-		entry.changes = text
-	}
-
-	h.current--
-	entry = h.entries[h.current]
-
-	return entry, true
-}
-
 func (h *history) Older(buf *prompt.Buffer) (*prompt.Buffer, bool) {
-	for next, ok := h.nextOlder(buf.Text()); ok; next, ok = h.nextOlder(buf.Text()) {
-		if next.Base == h.base || isBuiltin(next.Cmd) {
-			var text string
-			if next.changes != "" {
-				text = next.changes
-			} else {
-				text = next.Cmd
-			}
-
-			new := prompt.NewBuffer()
-			new.InsertText(text, false, true)
-
-			return new, true
-		}
-	}
-
-	return buf, false
-}
-
-func (h *history) nextNewer(text string) (*Entry, bool) {
-	if h.current == len(h.entries)-1 {
-		return nil, false
-	}
-
-	entry := h.entries[h.current]
-	if entry.Cmd != text {
-		entry.changes = text
-	}
-
-	h.current++
-	entry = h.entries[h.current]
-
-	return entry, true
+	return h.move(buf, -1)
 }
 
 func (h *history) Newer(buf *prompt.Buffer) (*prompt.Buffer, bool) {
-	for next, ok := h.nextNewer(buf.Text()); ok; next, ok = h.nextNewer(buf.Text()) {
-		if next.Base == h.base || isBuiltin(next.Cmd) {
-			var text string
-			if next.changes != "" {
-				text = next.changes
-			} else {
-				text = next.Cmd
-			}
+	return h.move(buf, 1)
+}
 
-			new := prompt.NewBuffer()
-			new.InsertText(text, false, true)
+func (h *history) move(buf *prompt.Buffer, step int) (*prompt.Buffer, bool) {
+	// The last entry holds the draft. Keep its prefix as we browse, even
+	// when the buffer now contains a whole command from history.
+	h.entries[h.current].changes = buf.Text()
+	prefix := h.entries[len(h.entries)-1].changes
 
-			return new, true
+	for i := h.current + step; i >= 0 && i < len(h.entries); i += step {
+		next := h.entries[i]
+		if next.Base != h.base && !isBuiltin(next.Cmd) {
+			continue
 		}
+
+		text := next.Cmd
+		if next.changes != "" {
+			text = next.changes
+		}
+		if !strings.HasPrefix(text, prefix) {
+			continue
+		}
+
+		h.current = i
+		result := prompt.NewBuffer()
+		result.InsertText(text, false, true)
+		return result, true
 	}
-	fmt.Println()
 
 	return buf, false
 }

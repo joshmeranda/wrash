@@ -250,20 +250,83 @@ func TestHistoryNewer(t *testing.T) {
 	})
 }
 
+func TestHistoryPrefix(t *testing.T) {
+	h := NewHistory("git", io.Discard, []*Entry{
+		{Base: "git", Cmd: "git status"},
+		{Base: "git", Cmd: "git push"},
+		{Base: "git", Cmd: "git pull --ff upstream main"},
+		{Base: "other", Cmd: "git push origin"},
+		{Cmd: "!!help"},
+		{Base: "git", Cmd: "git pull"},
+		{Base: "git", Cmd: "git rebase"},
+	})
+
+	buf := prompt.NewBuffer()
+	buf.InsertText("git p", false, true)
+	for _, want := range []string{"git pull", "git pull --ff upstream main", "git push"} {
+		older, ok := h.Older(buf)
+		require.True(t, ok)
+		require.Equal(t, want, older.Text())
+		buf = older
+	}
+
+	buf, ok := h.Older(buf)
+	require.False(t, ok)
+	require.Equal(t, "git push", buf.Text())
+
+	for _, want := range []string{"git pull --ff upstream main", "git pull", "git p"} {
+		newer, ok := h.Newer(buf)
+		require.True(t, ok)
+		require.Equal(t, want, newer.Text())
+		buf = newer
+	}
+}
+
+func TestHistoryPrefixAfterAdd(t *testing.T) {
+	h := NewHistory("git", io.Discard, nil)
+	h.Add("pull", "rebase")
+	buf := prompt.NewBuffer()
+	buf.InsertText("p", false, true)
+
+	older, ok := h.Older(buf)
+	require.True(t, ok)
+	require.Equal(t, "pull", older.Text())
+}
+
+func TestHistoryPrefixNoMatch(t *testing.T) {
+	h := NewHistory("git", io.Discard, []*Entry{
+		{Cmd: "!!help"},
+		{Base: "git", Cmd: "pull"},
+	})
+	buf := prompt.NewBuffer()
+	buf.InsertText("ull", false, true)
+
+	older, ok := h.Older(buf)
+	require.False(t, ok)
+	require.Equal(t, "ull", older.Text())
+
+	// A failed search should leave us on the draft, free to try another prefix.
+	buf = prompt.NewBuffer()
+	buf.InsertText("!!h", false, true)
+	older, ok = h.Older(buf)
+	require.True(t, ok)
+	require.Equal(t, "!!help", older.Text())
+}
+
 func TestHistoryFullTraverse(t *testing.T) {
 	history := NewHistory("foo", io.Discard, []*Entry{
 		{
 			Base:    "foo",
-			Cmd:     "a",
-			changes: "xyz",
+			Cmd:     "abc a",
+			changes: "abc xyz",
 		},
 		{
 			Base: "bar",
-			Cmd:  "a",
+			Cmd:  "abc a",
 		},
 		{
 			Base: "foo",
-			Cmd:  "b",
+			Cmd:  "abc b",
 		},
 	})
 
@@ -272,19 +335,19 @@ func TestHistoryFullTraverse(t *testing.T) {
 
 	older, found := history.Older(buf)
 	assert.True(t, found)
-	assert.Equal(t, "b", older.Text())
+	assert.Equal(t, "abc b", older.Text())
 
 	older, found = history.Older(older)
 	assert.True(t, found)
-	assert.Equal(t, "xyz", older.Text())
+	assert.Equal(t, "abc xyz", older.Text())
 
 	older, found = history.Older(older)
 	assert.False(t, found)
-	assert.Equal(t, "xyz", older.Text())
+	assert.Equal(t, "abc xyz", older.Text())
 
 	newer, found := history.Newer(older)
 	assert.True(t, found)
-	assert.Equal(t, "b", newer.Text())
+	assert.Equal(t, "abc b", newer.Text())
 
 	newer, found = history.Newer(newer)
 	assert.True(t, found)
